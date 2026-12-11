@@ -98,6 +98,11 @@ let
       ''
         echo "➜ Deploying $host to $ssh_target using flake: $FLAKE_REF"
         nixos-rebuild switch --flake "$FLAKE_REF#$host" --target-host "$ssh_target" --sudo --ask-sudo-password
+        # Deploys are always pure (prod) builds; record that on the target so
+        # its `snowman status`/`diff` don't keep reporting a stale dev mode.
+        mode_dir="$(dirname "$MODE_FILE")"
+        ssh -t "$ssh_target" "sudo mkdir -p $(printf %q "$mode_dir") && echo prod | sudo tee $(printf %q "$MODE_FILE") >/dev/null" \
+          || echo "warning: switched $host, but could not update $MODE_FILE on $ssh_target" >&2
       ''
     else
       ''
