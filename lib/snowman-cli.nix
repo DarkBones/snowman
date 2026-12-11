@@ -14,6 +14,7 @@
 }:
 assert variant == "nixos" || variant == "home-manager";
 let
+  inherit (pkgs) lib;
   isNixos = variant == "nixos";
   targetLabel = if isNixos then "host" else "config";
   rebuildTool = if isNixos then "NixOS" else "home-manager";
@@ -89,6 +90,30 @@ let
         nix-collect-garbage
       '';
 
+  # Build a host's config locally and push it over SSH. NixOS-only: the
+  # standalone Home Manager CLI has no notion of other hosts. No
+  # --build-host on purpose: the point is to keep weak targets from building.
+  deployCmd =
+    if isNixos then
+      ''
+        echo "➜ Deploying $host to $ssh_target using flake: $FLAKE_REF"
+        nixos-rebuild switch --flake "$FLAKE_REF#$host" --target-host "$ssh_target" --sudo --ask-sudo-password
+        # Deploys are always pure (prod) builds; record that on the target so
+        # its `snowman status`/`diff` don't keep reporting a stale dev mode.
+        mode_dir="$(dirname "$MODE_FILE")"
+        ssh -t "$ssh_target" "sudo mkdir -p $(printf %q "$mode_dir") && echo prod | sudo tee $(printf %q "$MODE_FILE") >/dev/null" \
+          || echo "warning: switched $host, but could not update $MODE_FILE on $ssh_target" >&2
+      ''
+    else
+      ''
+        die "deploy is only available on NixOS"
+      '';
+
+  deployHelp = lib.optionalString isNixos ''
+    echo "  deploy <host> [--target user@addr]"
+    echo "                Build <host> here and switch it over SSH (target defaults to <host>)"
+  '';
+
   rebuildCmd =
     if isNixos then
       ''
@@ -150,6 +175,7 @@ pkgs.writeShellScriptBin "snowman" ''
     echo "  diff          Show what would change (dry-run)"
     echo "  rollback      Rollback to previous generation"
     echo "  gc [n]        Garbage collect (keep last n generations, default 10, 0 = all)"
+    ${deployHelp}
     echo "  status        Show current mode and flake path"
     echo "  secrets ...   Run the body repo's secrets doctor (status/verify)"
     echo ""
@@ -219,6 +245,35 @@ pkgs.writeShellScriptBin "snowman" ''
     ${gcCmd}
   }
 
+  do_deploy() {
+    local host="" ssh_target=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --target)
+          [ $# -ge 2 ] || die "deploy: --target needs a value"
+          ssh_target="$2"
+          shift 2
+          ;;
+        --target=*)
+          ssh_target="''${1#--target=}"
+          shift
+          ;;
+        -*)
+          die "deploy: unknown option $1"
+          ;;
+        *)
+          [ -z "$host" ] || die "deploy: expected one host, got '$host' and '$1'"
+          host="$1"
+          shift
+          ;;
+      esac
+    done
+    [ -n "$host" ] || die "usage: snowman deploy <host> [--target user@addr]"
+    [ "$host" != "${target}" ] || die "deploy: $host is this machine; use 'snowman prod' or 'snowman dev'"
+    ssh_target="''${ssh_target:-$host}"
+    ${deployCmd}
+  }
+
   do_rebuild() {
     local mode="$1"
     echo "➜ Rebuilding ${rebuildTool} for ${target} using flake: $FLAKE_REF"
@@ -253,6 +308,9 @@ pkgs.writeShellScriptBin "snowman" ''
       ;;
     gc)
       do_gc "$@"
+      ;;
+    deploy)
+      do_deploy "$@"
       ;;
     secrets)
       doctor="$FLAKE_REF/bin/snowman-secrets-doctor"

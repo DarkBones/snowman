@@ -18,6 +18,11 @@ before updating their `snowman` flake input.
   `SNOWMAN_FLAKE`.
 
 ### Added
+- **`snowman deploy <host> [--target user@addr]`** (NixOS only): builds
+  another host's config on this machine and switches it over SSH
+  (`nixos-rebuild switch --target-host … --sudo --ask-sudo-password`). The SSH
+  target defaults to the host name. Building stays local on purpose, so weak
+  targets never compile. Refuses to deploy to the current host.
 - **linkMap source verification**: a `roles.dotfiles.linkMap` entry whose source
   path does not exist used to produce a symlink pointing at nothing, with no
   warning at build or activation time. Pinned prod mode now checks every source
